@@ -457,6 +457,11 @@ pages.presentations = () => {
   </div></section>${ctaBlock()}`;
 };
 
+/* ----- shared links: /view/<document> and /fund/<id> show a page with the item opened on top ----- */
+pages.view = () => pages.presentations();
+const fundBySlug = s => list('Funds').find(f => slugify(f.id) === s);
+pages.fund = sub => pages[fundBySlug(sub)?.type === 'outbound' ? 'outbound' : 'inbound']('funds');
+
 /* ----- accreditation ----- */
 function sealSVG(text, center) {
   let t = String(text || 'Accredited Investor ·').toUpperCase(); const base = t;
@@ -567,7 +572,7 @@ function article(slug) {
   if (!p) return null;
   const i = all.indexOf(p);
   const words = plain(p.content || p.summary).split(/\s+/).length, mins = Math.max(1, Math.round(words / 200));
-  const url = canonicalUrl(), enc = encodeURIComponent;
+  const url = originUrl('/insights/' + p._slug), enc = encodeURIComponent, text = shareText(p.title);
   const rel = all.filter(x => x !== p).slice(0, 2);
   return `<article>
     <section class="phero dark art-hero">${orbs}<div class="wrap narrow">
@@ -579,10 +584,10 @@ function article(slug) {
     <section class="sec" style="padding-top:56px"><div class="wrap narrow">
       <div class="prose">${md(p.content || p.summary)}</div>
       <div class="share"><span>Share this article</span>
-        <button class="sh" data-copy="${esc(url)}" aria-label="Copy link">${ICON.copy} Copy link</button>
-        <a class="sh" target="_blank" rel="noopener" href="https://wa.me/?text=${enc(plain(p.title) + ' ' + url)}">${ICON.whatsapp} WhatsApp</a>
+        <button class="sh" data-copy="${esc(text + '\n' + url)}" aria-label="Copy link">${ICON.copy} Copy link</button>
+        <a class="sh" target="_blank" rel="noopener" href="https://wa.me/?text=${enc(text + '\n' + url)}">${ICON.whatsapp} WhatsApp</a>
         <a class="sh" target="_blank" rel="noopener" href="https://www.linkedin.com/sharing/share-offsite/?url=${enc(url)}">${ICON.linkedin} LinkedIn</a>
-        <a class="sh" target="_blank" rel="noopener" href="https://twitter.com/intent/tweet?url=${enc(url)}&text=${enc(plain(p.title))}">${ICON.x} Post</a></div>
+        <a class="sh" target="_blank" rel="noopener" href="https://twitter.com/intent/tweet?url=${enc(url)}&text=${enc(text)}">${ICON.x} Post</a></div>
       ${S('disclaimer') ? `<p class="note" style="margin-top:34px">${esc(S('disclaimer'))}</p>` : ''}
     </div></section>
     ${rel.length ? `<section class="sec soft"><div class="wrap"><div class="head reveal"><span class="eyebrow">Keep reading</span><h2 class="h2" style="font-size:clamp(28px,4vw,44px)">More insights</h2></div>
@@ -686,7 +691,7 @@ function setActiveNav() { const { page } = route(); $$('#navlinks a').forEach(a 
    ROUTER (clean URLs such as /inbound/compare and /insights/my-post)
    ===================================================================== */
 function route() {
-  const parts = location.pathname.split('/').filter(Boolean).map(x => { try { return decodeURIComponent(x).toLowerCase(); } catch { return x.toLowerCase(); } });
+  const parts = (underPath ?? location.pathname).split(/[?#]/)[0].split('/').filter(Boolean).map(x => { try { return decodeURIComponent(x).toLowerCase(); } catch { return x.toLowerCase(); } });
   let page = parts[0] || 'home'; const sub = parts[1] || '';
   if (page === 'index.html') page = 'home';
   if (!pages[page] || page === 'notfound') return { page: 'notfound', sub: '' };
@@ -725,6 +730,7 @@ function headFor(page, sub) {
       ld: [{ '@context': 'https://schema.org', '@type': 'Article', headline: plain(p.title), description: plain(p.summary), image: p.image ? imgUrl(p.image, 1200) : undefined, datePublished: d ? d.toISOString().slice(0, 10) : undefined, author: { '@type': 'Organization', name: p.author || siteName() }, publisher: { '@type': 'Organization', name: siteName() }, mainEntityOfPage: canonicalUrl(), keywords: tags.join(', ') || undefined }]
     });
   }
+  if (page === 'view' || page === 'fund') return setHead(pageSEO(page === 'view' ? 'presentations' : 'inbound'));
   const o = pageSEO(page, sub);
   if ((page === 'inbound' || page === 'outbound') && sub === 'faq') o.ld = faqLD(list('FAQ').filter(x => x.type === page).map(x => ({ q: x.question, a: x.answer })));
   if (page === 'accreditation') o.ld = faqLD(list('Accreditation_Page').filter(r => String(r.section).toLowerCase() === 'faq').map(x => ({ q: x.title, a: x.description })));
@@ -787,7 +793,13 @@ function openModal(html, wide) {
   const m = $('#modal'); $('#modal-body').innerHTML = html; $('.modal-card', m).classList.toggle('wide', !!wide);
   m.hidden = false; document.body.style.overflow = 'hidden';
 }
-function closeModal() { const m = $('#modal'); m.hidden = true; $('#modal-body').innerHTML = ''; document.body.style.overflow = ''; }
+function closeModal() {
+  const m = $('#modal'); m.hidden = true; $('#modal-body').innerHTML = ''; document.body.style.overflow = '';
+  if (underPath === null) return;
+  history.replaceState({}, '', underPath); underPath = null;
+  const { page, sub } = route(); current = { page, sub: tabbed(page) ? sub || 'funds' : sub };
+  setActiveNav(); headFor(page, sub);
+}
 /* presentations & factsheets: Canva, Google Drive, Google Slides/Docs and direct PDF links, with share + download */
 function docInfo(url) {
   const view = safeUrl(url), id = driveId(view); let m;
@@ -807,16 +819,55 @@ const SHI = {
 };
 const shareBtn = (n, h) => `<a href="${esc(h)}" target="_blank" rel="noopener" title="${n}" aria-label="Share on ${n}" style="background:${SHI[n][0]}"><svg viewBox="0 0 24 24" aria-hidden="true">${SHI[n][1]}</svg></a>`;
 function shareLinks(u, t) {
-  const U = encodeURIComponent(u), T = encodeURIComponent(t);
-  return [['WhatsApp', `https://wa.me/?text=${T}%20${U}`], ['LinkedIn', `https://www.linkedin.com/sharing/share-offsite/?url=${U}`], ['X', `https://twitter.com/intent/tweet?text=${T}&url=${U}`],
-    ['Facebook', `https://www.facebook.com/sharer/sharer.php?u=${U}`], ['Telegram', `https://t.me/share/url?url=${U}&text=${T}`], ['Email', `mailto:?subject=${T}&body=${U}`]];
+  const U = encodeURIComponent(u), T = encodeURIComponent(shareText(t)), subject = encodeURIComponent(plain(t));
+  return [['WhatsApp', `https://wa.me/?text=${T}%0A${U}`], ['LinkedIn', `https://www.linkedin.com/sharing/share-offsite/?url=${U}`], ['X', `https://twitter.com/intent/tweet?text=${T}&url=${U}`],
+    ['Facebook', `https://www.facebook.com/sharer/sharer.php?u=${U}`], ['Telegram', `https://t.me/share/url?url=${U}&text=${T}`], ['Email', `mailto:?subject=${subject}&body=${T}%0A${U}`]];
 }
-function openPresentation(url, title) {
-  const d = docInfo(url);
+/* ----- sharing: every shared link points to this website, never to Canva or Drive ----- */
+const broughtBy = () => S('share_message', 'Brought to you by {site}').split('{site}').join(siteName());
+const shareText = title => `${plain(title)}\n${broughtBy()}`;
+/* slug rules must match lib/share.js */
+function docs() {
+  const seen = {}, out = [];
+  const add = (slug, o) => { if (isPH(o.url)) return; slug = slug || 'document'; if (seen[slug]) slug += '-' + (++seen[slug]); else seen[slug] = 1; out.push({ ...o, slug }); };
+  list('Presentations').forEach(p => add(slugify(p.slug) || slugify(p.title), { title: p.title, url: p.url, description: p.description }));
+  list('Funds').forEach(f => {
+    const id = slugify(f.id) || slugify(f.name);
+    add(id + '-presentation', { title: f.name + ' presentation', url: f.presentation_url, description: f.tagline });
+    add(id + '-factsheet', { title: f.name + ' factsheet', url: f.factsheet_url, description: f.tagline });
+  });
+  return out;
+}
+function findDoc(url, title) {
+  const same = docs().filter(d => d.url === url), factsheet = /factsheet$/i.test(title);
+  return same.find(d => d.title === title) || same.find(d => /factsheet$/i.test(d.title) === factsheet) || same[0];
+}
+function shareUI(path, title, inFund) {
+  const url = originUrl(path), text = shareText(title);
+  return `<div class="shr-wrap"><button class="btn btn-light${inFund ? '' : ' btn-sm'}" data-share="${esc(url)}" data-stitle="${esc(title)}">Share</button>
+    <div class="shr" hidden>${shareLinks(url, title).map(([n, h]) => shareBtn(n, h)).join('')}<button data-copy="${esc(text + '\n' + url)}" title="Copy link" aria-label="Copy link">${ICON.copy}</button></div></div>`;
+}
+/* open or close the row of share icons, keeping it inside the pop-up */
+function toggleShare(menu) {
+  menu.hidden = !menu.hidden; menu.style.translate = '';
+  if (menu.hidden) return;
+  const card = menu.closest('.modal-card').getBoundingClientRect(), r = menu.getBoundingClientRect();
+  if (r.left < card.left + 8) menu.style.translate = `${card.left + 8 - r.left}px 0`;
+}
+/* While a pop-up is open the address bar shows the item's own link; underPath is the page behind it. */
+let underPath = null;
+function setModalAddress(path, title, description, behind) {
+  if (underPath === null) underPath = behind || location.pathname + location.search + location.hash;
+  history.replaceState({}, '', path);
+  setActiveNav();
+  setHead({ title: `${plain(title)} | ${siteName()}`, description: plain(description) });
+}
+function openPresentation(url, title, behind) {
+  const d = docInfo(url), doc = findDoc(url, title);
+  if (doc) { title = doc.title; setModalAddress('/view/' + doc.slug, title, doc.description, behind); }
   openModal(`<div class="embed"><iframe src="${esc(d.src)}" allowfullscreen loading="lazy" allow="fullscreen; autoplay"></iframe></div>
     <div class="mbar"><b>${esc(title)}</b><div class="macts">
-      <div class="shr-wrap"><button class="btn btn-light btn-sm" data-share="${esc(d.view)}" data-stitle="${esc(title)}">Share</button>
-        <div class="shr" hidden>${shareLinks(d.view, title).map(([n, h]) => shareBtn(n, h)).join('')}<button data-copy="${esc(d.view)}" title="Copy link" aria-label="Copy link">${ICON.copy}</button></div></div>
+      ${doc ? shareUI('/view/' + doc.slug, title) : ''}
       ${d.dl ? `<a class="btn btn-primary btn-sm" href="${esc(d.dl)}" target="_blank" rel="noopener" download>Download</a>` : ''}
       <a class="btn btn-light btn-sm" target="_blank" rel="noopener" href="${esc(d.view)}">Open in a new tab ${ICON.arrow}</a></div></div>`, true);
 }
@@ -831,9 +882,10 @@ function holdingsHTML(f) {
     ${mode === 'names' ? '' : `<span class="hold-logo"><em>${esc(initials(h.name))}</em>${h.logo ? imgTag(h.logo, h.name, '', 200) : ''}</span>`}
     ${mode === 'logos' ? `<span class="sr">${esc(h.name)}</span>` : `<b>${esc(h.name)}</b>`}</div>`).join('')}</div></div>`;
 }
-function openFund(id) {
+function openFund(id, behind) {
   const f = list('Funds').find(x => x.id === id); if (!f) return;
-  const i = list('Funds').indexOf(f);
+  const i = list('Funds').indexOf(f), path = '/fund/' + slugify(f.id);
+  setModalAddress(path, f.name, f.tagline, behind);
   openModal(`<div class="mpad"><div class="top a-${accent(f.accent, i)}"><span class="chip">${esc(f.type)} fund · ${esc(f.amc)}</span><h3 style="margin-top:14px">${esc(f.name)}</h3><p style="opacity:.9">${esc(f.tagline)}</p></div>
     <p class="lead" style="font-size:19px">${inline(f.description)}</p>
     <div class="metrics" style="margin:26px 0"><div><b>${esc(f.category)}</b><small>Category</small></div><div><b>${esc(f.min_investment)}</b><small>Minimum</small></div><div><b>${esc(f.risk)}</b><small>Risk</small></div></div>
@@ -842,7 +894,7 @@ function openFund(id) {
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:28px">
       ${isPH(f.presentation_url) ? '' : `<button class="btn btn-primary" data-pres="${esc(f.presentation_url)}" data-title="${esc(f.name)}">Watch presentation</button>`}
       ${f.factsheet_url ? `<button class="btn btn-light" data-pres="${esc(f.factsheet_url)}" data-title="${esc(f.name)} factsheet">Factsheet</button>` : ''}
-      <a class="btn btn-light" href="/contact" data-close>Talk to us</a></div></div>`);
+      <a class="btn btn-light" href="/contact" data-close>Talk to us</a>${shareUI(path, f.name, true)}</div></div>`);
 }
 
 /* images that fail to load: try the second Google Drive address, then fall back to the gradient / default logo */
@@ -859,7 +911,7 @@ document.addEventListener('error', e => {
 
 document.addEventListener('click', e => {
   const t = e.target;
-  const sh = t.closest('[data-share]'); if (sh) { if (navigator.share && matchMedia('(pointer:coarse)').matches) navigator.share({ title: sh.dataset.stitle, url: sh.dataset.share }).catch(() => {}); else sh.nextElementSibling.hidden = !sh.nextElementSibling.hidden; return; }
+  const sh = t.closest('[data-share]'); if (sh) { if (navigator.share && matchMedia('(pointer:coarse)').matches) navigator.share({ title: sh.dataset.stitle, text: shareText(sh.dataset.stitle), url: sh.dataset.share }).catch(() => {}); else toggleShare(sh.nextElementSibling); return; }
   const pres = t.closest('[data-pres]'); if (pres) { e.preventDefault(); openPresentation(pres.dataset.pres, pres.dataset.title); return; }
   if (t.closest('[data-soon]')) { toast('This presentation link is not added yet. Add it in the Google Sheet.'); return; }
   const fund = t.closest('[data-fund]'); if (fund) { openFund(fund.dataset.fund); return; }
@@ -875,7 +927,7 @@ document.addEventListener('click', e => {
     $$('#posts .post').forEach(p => { p.style.display = !chip.dataset.cat || p.dataset.cat === chip.dataset.cat ? '' : 'none'; }); return;
   }
   const sc = t.closest('[data-scroll]'); if (sc) { document.getElementById(sc.dataset.scroll)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
-  const cp = t.closest('[data-copy]'); if (cp) { const v = cp.dataset.copy; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('Link copied'), () => { prompt('Copy this link', v); }); return; }
+  const cp = t.closest('[data-copy]'); if (cp) { const v = cp.dataset.copy; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('Copied. Paste it anywhere to share.'), () => { prompt('Copy this', v); }); return; }
   if (t.closest('#totop')) { scrollTo({ top: 0, behavior: 'smooth' }); return; }
   if (t.closest('#burger')) { const b = $('#burger'), n = $('#navlinks'), o = n.classList.toggle('open'); b.setAttribute('aria-expanded', o); document.body.style.overflow = o ? 'hidden' : ''; return; }
 
@@ -890,7 +942,24 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { closeModal(); closeMenu(); }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('vcard')) { e.preventDefault(); e.target.click(); }
 });
-addEventListener('popstate', () => render());
+addEventListener('popstate', () => { underPath = null; closeModal(); render(); openShared(); });
+
+/* Opens the item when someone arrives on a shared link. Returns false if it is not in the data (yet). */
+function openShared() {
+  const { page, sub } = route();
+  if (page === 'view') {
+    const d = docs().find(x => x.slug === sub); if (!d) return false;
+    openPresentation(d.url, d.title, '/presentations');
+  } else if (page === 'fund') {
+    const f = fundBySlug(sub); if (!f) return false;
+    openFund(f.id, f.type === 'outbound' ? '/outbound' : '/inbound');
+  }
+  return true;
+}
+function sharedMissing() {
+  history.replaceState({}, '', route().page === 'fund' ? '/inbound' : '/presentations'); render(true);
+  toast('That item is no longer available. Here is what we have now.');
+}
 
 /* ----- forms: contact + accreditation. Submissions go to your private Google Sheet via Apps Script ----- */
 document.addEventListener('submit', async e => {
@@ -931,15 +1000,17 @@ async function boot() {
   applyData(cached && cached.sheet === CFG.sheetId ? { ...fallback, ...cached.data } : fallback);
   renderChrome(); render(true);
   setTimeout(() => $('#splash').classList.add('done'), 350);
+  const opened = openShared();
 
-  if (!CFG.sheetId) return;
+  if (!CFG.sheetId) { if (!opened) sharedMissing(); return; }
   const fresh = cached && cached.sheet === CFG.sheetId && (Date.now() - cached.t) < (CFG.cacheMinutes || 5) * 60000;
-  if (fresh) return;
+  if (fresh && opened) return;                 // a shared item missing from the cache is fetched again
   const live = await loadFromSheet(names);
-  if (!live) { console.warn('[GCI] Could not read the Google Sheet. Check the sheetId and sharing (Anyone with the link: Viewer). Showing fallback content.'); return; }
+  if (!live) { console.warn('[GCI] Could not read the Google Sheet. Check the sheetId and sharing (Anyone with the link: Viewer). Showing fallback content.'); if (!opened) sharedMissing(); return; }
   const merged = { ...fallback, ...live };
   writeCache(live);
   if (JSON.stringify(merged) !== JSON.stringify(state.data)) { applyData(merged); renderChrome(); render(true); }
+  if (!opened && !openShared()) sharedMissing();
 }
 boot();
 })();
