@@ -23,7 +23,24 @@ const list = name => (state.data[name] || []).filter(r => on(r.visible)).sort(by
 const initials = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
 const isPH = u => !u || /REPLACE/i.test(u);
 const ACCENTS = ['indigo', 'teal', 'violet', 'amber', 'pink'];
-const accent = (a, i = 0) => ACCENTS.includes(String(a).toLowerCase()) ? String(a).toLowerCase() : ACCENTS[i % ACCENTS.length];
+/* The accent column takes a colour code (#0a7d5c, #f60; the # is optional) or one of the names above. */
+function hexRGB(v) {
+  const m = String(v ?? '').trim().match(/^#?([0-9a-f]{6}|[0-9a-f]{3})$/i); if (!m) return null;
+  const h = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1];
+  return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+}
+/* returns the class and style of a coloured card */
+function accentAttr(cls, a, i = 0, style = '') {
+  let rgb = hexRGB(a), name = String(a ?? '').trim().toLowerCase();
+  if (rgb) {
+    /* text on these cards is white, so very light colours are deepened until it stays readable */
+    const lum = c => c.map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }).reduce((t, v, k) => t + v * [.2126, .7152, .0722][k], 0);
+    while (lum(rgb) > .3) rgb = rgb.map(v => Math.floor(v * .92));
+    name = 'custom';
+    style += `--c1:rgb(${rgb});--c2:rgb(${rgb.map(v => Math.round(v * .68))});--sh:rgba(${rgb},.55);`;
+  } else if (!ACCENTS.includes(name)) name = ACCENTS[i % ACCENTS.length];
+  return `class="${cls} a-${name}"${style ? ` style="${style}"` : ''}`;
+}
 const GRADS = ['linear-gradient(135deg,#4a5bff,#7b4dff)', 'linear-gradient(135deg,#0fb89e,#2d7bff)', 'linear-gradient(135deg,#8c4dff,#d24dff)', 'linear-gradient(135deg,#ff9f1c,#ff5f6d)', 'linear-gradient(135deg,#ff4d94,#8a4dff)'];
 const gradFor = i => GRADS[i % GRADS.length];
 const canvaEmbed = u => { u = safeUrl(u); if (!/canva\.com/i.test(u)) return u; if (/embed/i.test(u)) return u; return u.replace(/[?#].*$/, '').replace(/\/$/, '') + '?embed'; };
@@ -284,7 +301,7 @@ function ctaBlock() {
 }
 const presCard = (p, i) => {
   const soon = isPH(p.url);
-  return `<button class="pcard a-${accent(p.accent, i)} ${soon ? 'soon' : ''} reveal" style="--i:${i}" ${soon ? 'disabled' : `data-pres="${esc(p.url)}" data-title="${esc(p.title)}"`}>
+  return `<button ${accentAttr(`pcard reveal${soon ? ' soon' : ''}`, p.accent, i, `--i:${i};`)} ${soon ? 'disabled' : `data-pres="${esc(p.url)}" data-title="${esc(p.title)}"`}>
     <span class="chip" style="margin-bottom:auto">${esc(p.category || 'Presentation')}</span>
     <h3>${esc(p.title)}</h3><p>${esc(p.description)}</p>
     <span class="go">${soon ? 'Coming soon' : `Watch presentation ${ICON.arrow}`}</span></button>`;
@@ -323,14 +340,39 @@ function buildGrid(rows) {
   }
   return { cells: out, cols: W };
 }
-function gridTable(rows) {
+/* keeps only the chosen columns; merged cells shrink to the chosen columns they cover */
+function keepColumns({ cells }, keep) {
+  return cells.map(line => line.map(x => {
+    const inside = keep.filter(c => c >= x.c && c < x.c + x.cs);
+    return inside.length ? { ...x, c: keep.indexOf(inside[0]), cs: inside.length } : null;
+  }).filter(Boolean));
+}
+const picks = {};                                  // chosen headings, per table
+const choicesOf = grid => grid.cells[0].filter(x => x.c > 0 && x.v);
+function compareTable(key, rows) {
   if (!rows || rows.length < 1) return '';
-  const { cells, cols } = buildGrid(rows);
+  const choices = choicesOf(buildGrid(rows));
+  const picker = choices.length < 3 ? '' : `<div class="pick" data-table="${esc(key)}">
+    <span class="pick-label">Pick funds to compare</span>
+    ${choices.map(x => `<button type="button" aria-pressed="${!!picks[key]?.has(x.v)}" data-pick="${esc(x.v)}">${esc(plain(x.v))}</button>`).join('')}
+    <button type="button" class="pick-all" data-pick="" ${picks[key]?.size ? '' : 'hidden'}>Show all</button></div>`;
+  return `${picker}<div class="tbl-slot">${gridTable(rows, picker ? picks[key] : null)}</div>`;
+}
+function gridTable(rows, chosen) {
+  if (!rows || rows.length < 1) return '';
+  const grid = buildGrid(rows);
+  let { cells, cols } = grid, picked = false;
+  const wanted = chosen?.size ? choicesOf(grid).filter(x => chosen.has(x.v)) : [];
+  if (wanted.length) {
+    const keep = [0];
+    wanted.forEach(x => { for (let k = 0; k < x.cs; k++) keep.push(x.c + k); });
+    cells = keepColumns(grid, keep); cols = keep.length; picked = true;
+  }
   const n = Math.max(1, cols - 1);
   const hl = new Set(); cells[0].forEach(x => { if (x.c > 0 && /gift/i.test(x.v)) for (let k = 0; k < x.cs; k++) hl.add(x.c + k); });
-  const cls = x => [x.cs > 1 || x.rs > 1 ? 'mg' : '', x.cs === 1 && hl.has(x.c) ? 'colhl' : ''].filter(Boolean).join(' ');
+  const cls = x => [x.c === 0 ? 'pin' : '', x.cs > 1 || x.rs > 1 ? 'mg' : '', x.cs === 1 && hl.has(x.c) ? 'colhl' : ''].filter(Boolean).join(' ');
   const span = x => `${x.cs > 1 ? ` colspan="${x.cs}"` : ''}${x.rs > 1 ? ` rowspan="${x.rs}"` : ''}`;
-  return `<div class="tbl-wrap reveal zoom"><table class="cmp" style="--n:${n}">
+  return `<div class="tbl-wrap${chosen ? '' : ' reveal zoom'}"><table class="cmp${picked ? ' picked' : ''}" style="--n:${n}">
     <colgroup><col class="c0">${'<col>'.repeat(n)}</colgroup>
     <thead><tr>${cells[0].map(x => `<th${span(x)} class="${cls(x)}">${inline(x.v)}</th>`).join('')}</tr></thead>
     <tbody>${cells.slice(1).map(line => `<tr>${line.map(x => x.c === 0 ? `<th scope="row"${span(x)} class="${cls(x)}">${inline(x.v)}</th>` : `<td${span(x)} class="${cls(x)}">${inline(x.v)}</td>`).join('')}</tr>`).join('')}</tbody>
@@ -395,7 +437,7 @@ pages.home = () => {
       <div class="car-nav reveal"><button data-car="-1" aria-label="Previous">${ICON.left}</button><button data-car="1" aria-label="Next">${ICON.right}</button></div>
     </div>
     <div class="track" id="track">${funds.map((f, i) => `
-      <article class="fcard a-${accent(f.accent, i)}"><span class="chip">${esc(f.type)} fund</span>
+      <article ${accentAttr('fcard', f.accent, i)}><span class="chip">${esc(f.type)} fund</span>
         <h3>${esc(f.name)}</h3><p class="tag">${esc(f.tagline)}</p>
         <div class="acts"><a class="btn" href="/${f.type === 'outbound' ? 'outbound' : 'inbound'}">Learn more</a>
         ${isPH(f.presentation_url) ? '' : `<button class="btn o" data-pres="${esc(f.presentation_url)}" data-title="${esc(f.name)}">Presentation</button>`}</div></article>`).join('')}
@@ -403,7 +445,7 @@ pages.home = () => {
 
   ${pres.length ? `<section class="sec"><div class="wrap">
     ${head(C('presentations_eyebrow'), C('presentations_title'), C('presentations_subtitle'))}
-    <div class="pgrid">${pres.map((p, i) => presCard({ ...p, accent: ACCENTS[(i + 1) % 5] }, i)).join('')}</div>
+    <div class="pgrid">${pres.map((p, i) => presCard({ ...p, accent: p.accent || ACCENTS[(i + 1) % 5] }, i)).join('')}</div>
     <div class="reveal" style="margin-top:34px"><a class="link" href="/presentations">View all presentations ${ICON.arrow}</a></div>
   </div></section>` : ''}
 
@@ -413,15 +455,25 @@ pages.home = () => {
 /* ----- inbound / outbound ----- */
 const TABS = [['funds', 'Funds'], ['compare', 'Compare'], ['tax', 'Tax benefits'], ['routes', 'Investment routes'], ['faq', 'FAQ']];
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
-function tabBody(type, tab) {
+/* Funds tab: the "structure" column of the Funds tab says Direct or FoF (blank = Direct) */
+const STRUCTS = [['direct', 'Direct funds'], ['fof', 'FoFs']];
+const structOf = f => /fof|fundoffund/i.test(String(f.structure || '').replace(/[^a-z]/gi, '')) ? 'fof' : 'direct';
+const chosenStruct = {};
+function structFor(type) {
+  if (chosenStruct[type]) return chosenStruct[type];
   const funds = list('Funds').filter(f => f.type === type);
+  return funds.length && funds.every(f => structOf(f) === 'fof') ? 'fof' : 'direct';
+}
+const structSwitch = (type, tab) => `<div class="struct" id="struct" role="group" aria-label="Fund structure" data-type="${type}" ${tab === 'funds' ? '' : 'hidden'}>${STRUCTS.map(([k, label]) => `<button type="button" data-struct="${k}" aria-pressed="${structFor(type) === k}">${label}</button>`).join('')}</div>`;
+function tabBody(type, tab) {
+  const funds = list('Funds').filter(f => f.type === type && structOf(f) === structFor(type));
   const note = S('disclaimer') ? `<p class="note">${esc(S('disclaimer'))}</p>` : '';
   const gridTab = (prefix, eyebrow, title, sub) => {
     const rows = state.data[`${prefix}_${cap(type)}`];
     if (!rows || !rows.length) return `<div class="wrap"><p class="lead">Coming soon.</p></div>`;
-    return `<div class="wrap">${head(eyebrow, title, sub)}${gridTable(rows)}${note}</div>`;
+    return `<div class="wrap">${head(eyebrow, title, sub)}${compareTable(`${prefix}_${cap(type)}`, rows)}${note}</div>`;
   };
-  if (tab === 'compare') return gridTab('Compare', 'Compare', type === 'inbound' ? 'Inbound funds, side by side.' : 'Outbound funds vs direct equity.', 'Every parameter in one table. Scroll sideways to see more funds.');
+  if (tab === 'compare') return gridTab('Compare', 'Compare', type === 'inbound' ? 'Inbound funds, side by side.' : 'Outbound funds vs direct equity.', 'Every parameter in one table. Scroll sideways, or pick the funds you want.');
   if (tab === 'tax') return gridTab('Tax', 'Tax benefits', 'Keep more of what you earn.', 'How investing through GIFT City compares with the traditional route.');
   if (tab === 'routes') return gridTab('Routes', 'Investment routes', 'Choose your route.', 'The GIFT City route and the traditional route, compared.');
   if (tab === 'faq') {
@@ -430,9 +482,10 @@ function tabBody(type, tab) {
       <div class="faq">${f.map((x, i) => `<div class="fq reveal" style="--i:${i}"><button class="fq-q" aria-expanded="false">${esc(x.question)}<i></i></button><div class="fq-a"><div><p>${inline(x.answer)}</p></div></div></div>`).join('')}</div></div>`;
   }
   return `<div class="wrap">${head(type === 'inbound' ? 'Inbound funds' : 'Outbound funds', 'Choose your fund.', 'Open any fund for details or watch its presentation.')}
+    ${funds.length ? '' : `<p class="lead empty">${structFor(type) === 'fof' ? 'FoFs' : 'Direct funds'} are coming soon.</p>`}
     <div class="fgrid">${funds.map((f, i) => `
       <article class="fpage reveal" style="--i:${i}">
-        <div class="top a-${accent(f.accent, i)}"><span>${esc(f.amc)}</span><h3>${esc(f.name)}</h3></div>
+        <div ${accentAttr('top', f.accent, i)}><span>${esc(f.amc)}</span><h3>${esc(f.name)}</h3></div>
         <div class="body"><p><strong>${esc(f.tagline)}</strong></p>
           <div class="metrics"><div><b>${esc(f.category)}</b><small>Category</small></div><div><b>${esc(f.min_investment)}</b><small>Minimum</small></div><div><b>${esc(f.risk)}</b><small>Risk</small></div></div>
     <ul class="hl">${String(f.highlights || '').split('|').filter(x => x.trim()).map(h => `<li>${esc(h.trim())}</li>`).join('')}</ul>
@@ -443,7 +496,7 @@ function tabBody(type, tab) {
 const fundPage = type => sub => {
   const tab = TABS.some(t => t[0] === sub) ? sub : 'funds';
   return `${pageHero(type)}
-    <div class="tabbar"><div class="tabs" id="tabs">${TABS.map(t => `<a href="/${type}/${t[0]}" data-tab="${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}</a>`).join('')}</div></div>
+    <div class="tabbar"><div class="tabs" id="tabs">${TABS.map(t => `<a href="/${type}/${t[0]}" data-tab="${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}</a>`).join('')}</div>${structSwitch(type, tab)}</div>
     <div class="tabpanel" id="tabpanel">${tabBody(type, tab)}</div>${ctaBlock()}`;
 };
 pages.inbound = fundPage('inbound');
@@ -452,7 +505,7 @@ pages.outbound = fundPage('outbound');
 pages.presentations = () => {
   const p = list('Presentations'), f = fundPresentations();
   return `${pageHero('presentations')}<section class="sec" style="padding-top:70px"><div class="wrap">
-    ${p.length ? `<h3 class="sub-h">GIFT City & investing</h3><div class="pgrid">${p.map((x, i) => presCard({ ...x, accent: ACCENTS[(i + 1) % 5] }, i)).join('')}</div>` : ''}
+    ${p.length ? `<h3 class="sub-h">GIFT City & investing</h3><div class="pgrid">${p.map((x, i) => presCard({ ...x, accent: x.accent || ACCENTS[(i + 1) % 5] }, i)).join('')}</div>` : ''}
     ${f.length ? `<h3 class="sub-h">Fund presentations</h3><div class="pgrid">${f.map((x, i) => presCard(x, i)).join('')}</div>` : ''}
   </div></section>${ctaBlock()}`;
 };
@@ -460,7 +513,11 @@ pages.presentations = () => {
 /* ----- shared links: /view/<document> and /fund/<id> show a page with the item opened on top ----- */
 pages.view = () => pages.presentations();
 const fundBySlug = s => list('Funds').find(f => slugify(f.id) === s);
-pages.fund = sub => pages[fundBySlug(sub)?.type === 'outbound' ? 'outbound' : 'inbound']('funds');
+pages.fund = sub => {
+  const f = fundBySlug(sub), type = f?.type === 'outbound' ? 'outbound' : 'inbound';
+  if (f) chosenStruct[type] = structOf(f);        // show the matching list behind the pop-up
+  return pages[type]('funds');
+};
 
 /* ----- accreditation ----- */
 function sealSVG(text, center) {
@@ -707,6 +764,7 @@ function render(force) {
   if (!force && page === current.page && tabbed(page)) {
     const tab = TABS.some(t => t[0] === sub) ? sub : 'funds';
     $$('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
+    $('#struct').hidden = tab !== 'funds';
     const panel = $('#tabpanel'); panel.innerHTML = tabBody(page, tab); panel.classList.remove('page'); void panel.offsetWidth; panel.classList.add('page');
     $('#tabs a.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
     const bar = $('.tabbar'); if (bar) window.scrollTo({ top: Math.max(0, bar.offsetTop - 52 + 2), behavior: 'smooth' });
@@ -886,7 +944,7 @@ function openFund(id, behind) {
   const f = list('Funds').find(x => x.id === id); if (!f) return;
   const i = list('Funds').indexOf(f), path = '/fund/' + slugify(f.id);
   setModalAddress(path, f.name, f.tagline, behind);
-  openModal(`<div class="mpad"><div class="top a-${accent(f.accent, i)}"><span class="chip">${esc(f.type)} fund · ${esc(f.amc)}</span><h3 style="margin-top:14px">${esc(f.name)}</h3><p style="opacity:.9">${esc(f.tagline)}</p></div>
+  openModal(`<div class="mpad"><div ${accentAttr('top', f.accent, i)}><span class="chip">${esc(f.type)} fund · ${esc(f.amc)}</span><h3 style="margin-top:14px">${esc(f.name)}</h3><p style="opacity:.9">${esc(f.tagline)}</p></div>
     <p class="lead" style="font-size:19px">${inline(f.description)}</p>
     <div class="metrics" style="margin:26px 0"><div><b>${esc(f.category)}</b><small>Category</small></div><div><b>${esc(f.min_investment)}</b><small>Minimum</small></div><div><b>${esc(f.risk)}</b><small>Risk</small></div></div>
     ${holdingsHTML(f)}
@@ -917,6 +975,19 @@ document.addEventListener('click', e => {
   const fund = t.closest('[data-fund]'); if (fund) { openFund(fund.dataset.fund); return; }
   if (t.closest('[data-close]')) { closeModal(); if (!t.closest('a[href]')) return; }
   const fq = t.closest('.fq-q'); if (fq) { const p = fq.parentElement, o = p.classList.toggle('open'); fq.setAttribute('aria-expanded', o); return; }
+  const st_ = t.closest('[data-struct]'); if (st_) {
+    const type = st_.parentElement.dataset.type; chosenStruct[type] = st_.dataset.struct;
+    $$('#struct button').forEach(b => b.setAttribute('aria-pressed', b === st_));
+    const panel = $('#tabpanel'); panel.innerHTML = tabBody(type, 'funds'); panel.classList.remove('page'); void panel.offsetWidth; panel.classList.add('page');
+    afterRender(); return;
+  }
+  const pk = t.closest('[data-pick]'); if (pk) {
+    const bar = pk.parentElement, key = bar.dataset.table, set = picks[key] || (picks[key] = new Set()), v = pk.dataset.pick;
+    if (!v) set.clear(); else if (set.has(v)) set.delete(v); else set.add(v);
+    $$('[data-pick]', bar).forEach(b => { if (b.dataset.pick) b.setAttribute('aria-pressed', set.has(b.dataset.pick)); });
+    $('.pick-all', bar).hidden = !set.size;
+    bar.nextElementSibling.innerHTML = gridTable(state.data[key], set); return;
+  }
   const aud = t.closest('[data-aud]'); if (aud) {
     $$('#benseg button').forEach(b => b.classList.toggle('on', b === aud)); placeThumb();
     const p = $('#benpanel'); p.innerHTML = benefitCards(aud.dataset.aud); p.classList.remove('panel'); void p.offsetWidth; p.classList.add('panel'); return;

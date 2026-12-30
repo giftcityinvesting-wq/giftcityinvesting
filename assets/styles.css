@@ -568,3 +568,36 @@ thead th{white-space:normal;overflow-wrap:break-word;word-break:normal;line-heig
 .shr a svg,.shr button svg{width:22px;height:22px}
 @media(hover:hover){.shr a:hover,.shr button:hover{transform:translateY(-3px) scale(1.06)}}
 .shr a:active,.shr button:active{transform:scale(.94)}
+
+/* ---------- custom accent colour from the sheet ---------- */
+.a-custom{background:linear-gradient(145deg,var(--c1),var(--c2))}
+
+/* ---------- Direct / FoF switch under the tabs ---------- */
+.struct{display:flex;width:max-content;max-width:calc(100% - 32px);margin:0 auto 12px;padding:4px;border-radius:980px;background:rgba(0,0,0,.06)}
+.struct[hidden]{display:none}
+.struct button{padding:7px 22px;border-radius:980px;font-size:14px;font-weight:600;color:var(--muted);white-space:nowrap;transition:background-color .2s,color .2s}
+.struct button[aria-pressed="true"]{background:#fff;color:var(--ink);box-shadow:0 2px 8px rgba(10,12,40,.16)}
+.empty{text-align:center;margin:0 auto}
+
+/* ---------- compare picker ---------- */
+.pick{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:18px}
+.pick-label{font-size:14px;font-weight:600;color:var(--muted);margin-right:6px}
+.pick button{padding:8px 16px;border-radius:980px;font-size:14px;font-weight:600;background:#fff;color:var(--ink);border:1px solid var(--line)}
+.pick button[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+.pick button[aria-pressed="true"]::before{content:"\2713\00a0"}
+.pick .pick-all{background:none;border-color:transparent;color:var(--indigo);text-decoration:underline}
+.pick .pick-all[hidden]{display:none}
+
+/* ---------- first (parameter) column stays put while the funds scroll ---------- */
+table.cmp th.pin{position:sticky;left:0;z-index:2;box-shadow:8px 0 12px -10px rgba(10,12,40,.35)}
+@media(max-width:760px){
+  table.cmp th,table.cmp td{padding:16px 14px;font-size:14px}
+  table.cmp.picked{--D:max(33cqw,calc(66cqw / var(--n)))}
+}
+
+/* ---------- tabs stay centred when they fit, and are all reachable when they do not (phones) ---------- */
+.tabs{justify-content:flex-start}
+.tabs a{flex:0 0 auto}
+.tabs a:first-child{margin-left:auto}
+.tabs a:last-child{margin-right:auto}
+@media(max-width:760px){table.cmp thead th.pin{font-size:10px;letter-spacing:0;padding-left:10px;padding-right:6px;overflow-wrap:normal}}
